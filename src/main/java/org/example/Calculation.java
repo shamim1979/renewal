@@ -7,18 +7,15 @@ import lombok.Setter;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.stream.Collectors;
 
 public class Calculation {
 
     public BigDecimal calculateRenewalAmount(
             LocalDate submitDate,
+            LocalDate renewalUpTo,
             LocalDate enlistedClearanceExpireDate,
-            BigDecimal globalVat,
             List<GeneralConfigDto> list
     ) {
         List<RenewalSlot> originalSlots = list.stream()
@@ -35,25 +32,39 @@ public class Calculation {
         if (originalSlots.isEmpty()) {
             return BigDecimal.ZERO;
         }
-
+        BigDecimal globalVat = renewalVat(list);
+        BigDecimal baseRenewalFee = renewalFee(list);
         List<RenewalSlot> adjustedSlots = adjustSlotYears(enlistedClearanceExpireDate, originalSlots);
         RenewalSlot lastSlot = adjustedSlots.get(adjustedSlots.size() - 1);
-
+        LocalDate renewedDoneUpTo = submitDate;
+        BigDecimal totalRenewalFee = BigDecimal.ZERO;
+        //if (renewedDoneUpTo.getYear() == renewalUpTo.getYear()) return totalRenewalFee;
         for (RenewalSlot slot : adjustedSlots) {
             if (DateUtils.isBetween(submitDate, slot.startDate, slot.getEndDate())) {
-                return addVat(slot.getRenewalFee(), globalVat);
+                if (submitDate.getYear() < renewalUpTo.getYear())
+                    renewedDoneUpTo = renewedDoneUpTo.plusYears(1);
+                totalRenewalFee = addVat(slot.getRenewalFee(), globalVat);
             }
         }
-
-        if (enlistedClearanceExpireDate.getYear() < submitDate.getYear()) {
-            return addVat(lastSlot.getRenewalFee(), globalVat);
+        while (renewedDoneUpTo.getYear() < renewalUpTo.getYear()) {
+            totalRenewalFee = totalRenewalFee.add(addVat(baseRenewalFee, globalVat));
+            renewedDoneUpTo = renewedDoneUpTo.plusYears(1);
         }
+        return totalRenewalFee;
+    }
 
-        if (submitDate.isAfter(lastSlot.getStartDate())) {
-            return addVat(lastSlot.getRenewalFee(), globalVat);
-        }
+    private BigDecimal renewalVat(List<GeneralConfigDto> listConfig) {
+        Optional<GeneralConfigDto> renewalVatConfig = listConfig.stream().filter(gc -> "renewalvat".equalsIgnoreCase(gc.getFieldName())).findFirst();
+        BigDecimal renewalVat = BigDecimal.ZERO;
+        if (renewalVatConfig.isPresent()) renewalVat = new BigDecimal(renewalVatConfig.get().getDefaultValue());
+        return renewalVat;
+    }
 
-        return BigDecimal.ZERO;
+    private BigDecimal renewalFee(List<GeneralConfigDto> listConfig) {
+        Optional<GeneralConfigDto> baseRenewalConfig = listConfig.stream().filter(gc -> "baserenewalfee".equalsIgnoreCase(gc.getFieldName())).findFirst();
+        BigDecimal renewalFee = BigDecimal.ZERO;
+        if (baseRenewalConfig.isPresent()) renewalFee = new BigDecimal(baseRenewalConfig.get().getDefaultValue());
+        return renewalFee;
     }
 
     private List<RenewalSlot> adjustSlotYears(LocalDate enlistedClearanceExpireDate, List<RenewalSlot> slots) {
